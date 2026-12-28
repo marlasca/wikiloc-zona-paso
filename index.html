@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wikiloc por zona de paso</title>
+<meta name="claude:search" content="Generador de enlaces a la búsqueda por zona de paso de Wikiloc. Se escriben unas coordenadas y un radio, y se obtiene la dirección para abrir la búsqueda.">
+<style>
+:root{--bg:#f6f7f3;--fg:#1d241d;--card:#fff;--line:#c9d0c4;--ac:#3f6b2f;--on:#fff;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#151a15;--fg:#e8ede5;--card:#1f261f;--line:#3b463a;--ac:#9cc986;--on:#10150f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#151a15;--fg:#e8ede5;--card:#1f261f;--line:#3b463a;--ac:#9cc986;--on:#10150f;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+main{max-width:28rem;margin:auto;padding:1.5rem 1rem}
+h1{font-size:1.35rem}
+label{display:block;margin:1rem 0 .3rem}
+input,textarea{width:100%;box-sizing:border-box;padding:.7rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:inherit}
+#abrir{display:block;text-align:center;margin:1.5rem 0 .8rem;padding:.8rem;border-radius:8px;background:var(--ac);color:var(--on);text-decoration:none}
+#abrir:not([href]){opacity:.4}
+#info p{margin:.6rem 0}#info button{display:block;width:100%;margin:.3rem 0;padding:.6rem;border:2px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:inherit}#info button[aria-pressed="true"]{border-color:var(--ac)}#info a{color:var(--ac)}
+#url{font-size:.8rem;word-break:break-all;user-select:all}
+</style>
+</head>
+<body>
+<main>
+<h1>Wikiloc por zona de paso</h1>
+<label for="c">Pega un enlace de Google Maps, unas coordenadas o el SMS entero</label>
+<textarea id="c" rows="5"></textarea>
+<div id="info" role="status"></div>
+<label for="r">Radio en metros</label>
+<input id="r" type="number" min="50" value="367">
+<a id="abrir" target="_blank" rel="noopener">Abrir en Wikiloc</a>
+<div id="url" aria-live="polite"></div>
+</main>
+<script>
+// --- lectura ---
+const num=t=>parseFloat(String(t).replace(',','.'));
+const signo=(v,h)=>/[SWO]/i.test(h)?-Math.abs(v):v;
+const valido=(a,o)=>Math.abs(a)<=85&&Math.abs(o)<=180&&!(a===0&&o===0);
+
+function utm(zona,x,y){
+  const a=6378137,f=1/298.257222101,k=.9996,e2=f*(2-f),ep=e2/(1-e2);
+  const e1=(1-Math.sqrt(1-e2))/(1+Math.sqrt(1-e2));
+  const mu=y/k/(a*(1-e2/4-3*e2*e2/64-5*e2**3/256));
+  const p=mu+(3*e1/2-27*e1**3/32)*Math.sin(2*mu)+(21*e1*e1/16-55*e1**4/32)*Math.sin(4*mu)+(151*e1**3/96)*Math.sin(6*mu);
+  const C=ep*Math.cos(p)**2,T=Math.tan(p)**2,w=1-e2*Math.sin(p)**2;
+  const N=a/Math.sqrt(w),R=a*(1-e2)/w**1.5,D=(x-500000)/(N*k);
+  const lat=p-(N*Math.tan(p)/R)*(D*D/2-(5+3*T+10*C-4*C*C-9*ep)*D**4/24+(61+90*T+298*C+45*T*T-252*ep-3*C*C)*D**6/720);
+  const lon=(D-(1+2*T+C)*D**3/6+(5-2*C+28*T-3*C*C+8*ep+24*T*T)*D**5/120)/Math.cos(p);
+  return [lat*180/Math.PI,zona*6-183+lon*180/Math.PI];
+}
+
+function leer(texto){
+  let t=texto.replace(/%2C/gi,',').replace(/%20/g,' ').replace(/−/g,'-');
+  const res=[];
+  const add=(lat,lon,tipo,aviso)=>{
+    if(valido(lat,lon)&&!res.some(r=>Math.abs(r.lat-lat)<2e-4&&Math.abs(r.lon-lon)<2e-4))res.push({lat,lon,tipo,aviso});
+  };
+  // Enlaces
+  t=t.replace(/(?:https?:\/\/|geo:)\S+/gi,url=>{
+    const antes=res.length, n='(-?\\d{1,3}\\.\\d+)';
+    for(const m of url.matchAll(new RegExp('!3d'+n+'!4d'+n,'g')))add(+m[1],+m[2],'Enlace (marcador)');
+    for(const m of url.matchAll(new RegExp('(?:[?&](?:q|query|destination|daddr|ll)=(?:loc:)?|/search/|/place/|/dir//|geo:)'+n+',\\+?'+n,'g')))add(+m[1],+m[2],'Enlace');
+    if(res.length===antes){
+      const m=url.match(new RegExp('@'+n+','+n));
+      if(m)add(+m[1],+m[2],'Enlace (centro del mapa)','Es el centro de la vista, puede no ser el punto marcado.');
+    }
+    if(/goo\.gl|maps\.app/i.test(url))res.corto=url;
+    return ' | ';
+  });
+  // Arregla marcas que faltan o vienen cambiadas
+  t=t.replace(/[´`‘]/g,"'")
+     // 42 57 34.9 N  (sin ningún símbolo)
+     .replace(/(?<![\d.,])(\d{1,3})[ \t]+([0-5]?\d)[ \t]+([0-5]?\d(?:[.,]\d+)?)[ \t]*"?[ \t]*(?=[NSEWO](?![A-Za-zÁ-ú]))/g,`$1°$2'$3"`)
+     // 57'34.9 N  (sin las comillas de segundos)
+     .replace(/(['′’])[ \t]*([0-5]?\d(?:[.,]\d+)?)[ \t]*(?=[NSEWO](?![A-Za-zÁ-ú]))/g,`$1$2"`)
+     // 42 57'34.9  (sin símbolo de grado)
+     .replace(/(?<![\d.,])(\d{1,3})[ \t]+(?=[0-5]?\d(?:[.,]\d+)?[ \t]*['′’])/g,'$1°');
+  // Grados y minutos (y segundos)
+  const g=/(?:(?<![A-Za-zÁ-ú])([NSEWO])\s*)?(-?)(\d{1,3})\s*[°º]\s*(?:(\d{1,2}(?:[.,]\d+)?)\s*['′’]?\s*)?(?:(\d{1,2}(?:[.,]\d+)?)\s*(?:"|″|”|''|’’)\s*)?(?:([NSEWO])(?![A-Za-zÁ-ú]))?/g;
+  // letra delante (N 43°... W 3°...): no buscar además letra detrás
+  const delante=/^[^°º]*(?<![A-Za-z])[NSEWO]\s*\d{1,3}\s*[°º]/.test(t);
+  if(delante)g.compile(g.source.replace('(?:([NSEWO])(?![A-Za-zÁ-ú]))?',''),'g');
+  const gm=[...t.matchAll(g)].filter(m=>m[4]);
+  for(let i=0;i+1<gm.length;i+=2){
+    const v=[gm[i],gm[i+1]].map(m=>{
+      const x=+m[3]+num(m[4])/60+num(m[5]||0)/3600, h=m[1]||m[6]||'';
+      return {v:signo(m[2]?-x:x,h),h};
+    });
+    if(/[EWO]/i.test(v[0].h))v.reverse();
+    add(v[0].v,v[1].v,'Grados y minutos');
+  }
+  if(gm.length)t=t.replace(g,' | ');
+  // UTM
+  for(const m of t.matchAll(/(?<!\d)(29|30|31)\s*[C-X]?[\s,;:]+(?:X\s*[:=]?\s*)?(\d{6})(?:[.,]\d+)?[\s,;mE]+(?:Y\s*[:=]?\s*)?(\d{7})(?!\d)/gi))
+    add(...utm(+m[1],+m[2],+m[3]),'UTM huso '+m[1]);
+  if(!res.length){
+    const m=t.match(/(?<!\d)([2-7]\d{5})(?:[.,]\d+)?[\s,;mE]+(?:Y\s*[:=]?\s*)?(4\d{6})(?!\d)/i);
+    if(m)add(...utm(30,+m[1],+m[2]),'UTM sin huso','He supuesto huso 30. Confírmalo.');
+  }
+  // Decimales
+  const d=[...t.matchAll(/(?:(?<![A-Za-zÁ-ú])([NSEWO])[\s:]*)?(?<![\d.,])(-?\d{1,3}[.,]\d{3,})(?:\s*°)?(?:\s*([NSEWO])(?![A-Za-zÁ-ú]))?/g)];
+  for(let i=0;i+1<d.length;i++){
+    const A=d[i],B=d[i+1];
+    if(B.index-(A.index+A[0].length)>25)continue;
+    let p=[A,B].map(m=>({v:signo(num(m[2]),m[1]||m[3]||''),h:m[1]||m[3]||''}));
+    const lonAntes=/lon|lng/i.test(t.slice(Math.max(0,A.index-12),A.index));
+    if(/[EWO]/i.test(p[0].h)||lonAntes)p.reverse();
+    add(p[0].v,p[1].v,'Decimales');
+    i++;
+  }
+  // Longitud sin signo en España
+  for(const r of [...res])if(r.lat>36&&r.lat<44&&r.lon>4.4&&r.lon<9.5||r.lat>36&&r.lat<43.9&&r.lon>1&&r.lon<=4.4){
+    r.aviso='La longitud es ESTE. Si debía ser oeste, usa la otra opción.';
+    add(r.lat,-r.lon,'Alternativa al oeste','Longitud cambiada a oeste.');
+  }
+  return res;
+}
+
+// --- página ---
+if(typeof document!=='undefined'){
+  const $=id=>document.getElementById(id);
+  let lista=[],sel=0;
+  const el=(tag,txt)=>{const e=document.createElement(tag);e.textContent=txt;return e};
+  function pintar(){
+    const info=$('info'); info.textContent='';
+    lista.forEach((r,i)=>{
+      const b=el('button',r.lat.toFixed(5)+', '+r.lon.toFixed(5)+' · '+r.tipo);
+      b.setAttribute('aria-pressed',i===sel);
+      b.onclick=()=>{sel=i;pintar()};
+      info.append(b);
+    });
+    if(lista.corto)info.append(el('p','Hay un enlace corto que no puedo leer. Ábrelo y pega aquí la dirección larga o las coordenadas.'));
+    if(lista.length>1)info.append(el('p','Hay varios puntos posibles: elige el correcto.'));
+    const r=lista[sel];
+    if(!r){
+      $('abrir').removeAttribute('href');$('url').textContent='';
+      if($('c').value&&!lista.corto)info.append(el('p','No encuentro coordenadas en el texto.'));
+      return;
+    }
+    if(r.aviso)info.append(el('p','⚠ '+r.aviso));
+    const v=el('a','Comprobar el punto en Google Maps');
+    v.href='https://www.google.com/maps/search/?api=1&query='+r.lat+'%2C'+r.lon;v.target='_blank';v.rel='noopener';
+    info.append(v);
+    const radio=Math.round(+$('r').value)||367;
+    const dLat=Math.max(radio*3,1100)/111320,dLon=dLat*1.3/Math.cos(r.lat*Math.PI/180);
+    const url='https://es.wikiloc.com/wikiloc/map.do?sw='+(r.lat-dLat)+'%2C'+(r.lon-dLon)+'&ne='+(r.lat+dLat)+'%2C'+(r.lon+dLon)+'&zdp=('+r.lon+'%2C'+r.lat+'%2C'+radio+')&page=1';
+    $('abrir').href=url;$('url').textContent=url;
+  }
+  $('c').addEventListener('input',()=>{lista=leer($('c').value);sel=0;pintar()});
+  $('r').addEventListener('input',pintar);
+}
+</script>
+</body>
+</html>
