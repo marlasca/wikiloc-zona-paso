@@ -17,6 +17,7 @@ input,textarea{width:100%;box-sizing:border-box;padding:.7rem;border:1px solid v
 #abrir{display:block;text-align:center;margin:1.5rem 0 .8rem;padding:.8rem;border-radius:8px;background:var(--ac);color:var(--on);text-decoration:none}
 #abrir:not([href]){opacity:.4}
 #info p{margin:.6rem 0}#info button{display:block;width:100%;margin:.3rem 0;padding:.6rem;border:2px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:inherit}#info button[aria-pressed="true"]{border-color:var(--ac)}#info a{color:var(--ac)}
+.ign{display:block;text-align:center;margin:.6rem 0;padding:.7rem;border:2px solid var(--ac);border-radius:8px;color:var(--ac);text-decoration:none}.ign:not([href]){opacity:.4}
 #url{font-size:.8rem;word-break:break-all;user-select:all}
 </style>
 </head>
@@ -29,6 +30,8 @@ input,textarea{width:100%;box-sizing:border-box;padding:.7rem;border:1px solid v
 <label for="r">Radio en metros</label>
 <input id="r" type="number" min="50" value="367">
 <a id="abrir" target="_blank" rel="noopener">Abrir en Wikiloc</a>
+<a id="gpx" class="ign">Descargar waypoint (GPX)</a>
+<a id="geo" class="ign">Abrir punto en otra app</a>
 <div id="url" aria-live="polite"></div>
 </main>
 <script>
@@ -133,7 +136,7 @@ if(typeof document!=='undefined'){
     if(lista.length>1)info.append(el('p','Hay varios puntos posibles: elige el correcto.'));
     const r=lista[sel];
     if(!r){
-      $('abrir').removeAttribute('href');$('url').textContent='';
+      for(const id of ['abrir','gpx','geo'])$(id).removeAttribute('href');$('url').textContent='';
       if($('c').value&&!lista.corto)info.append(el('p','No encuentro coordenadas en el texto.'));
       return;
     }
@@ -145,6 +148,12 @@ if(typeof document!=='undefined'){
     const dLat=Math.max(radio*3,1100)/111320,dLon=dLat*1.3/Math.cos(r.lat*Math.PI/180);
     const url='https://es.wikiloc.com/wikiloc/map.do?sw='+(r.lat-dLat)+'%2C'+(r.lon-dLon)+'&ne='+(r.lat+dLat)+'%2C'+(r.lon+dLon)+'&zdp=('+r.lon+'%2C'+r.lat+'%2C'+radio+')&page=1';
     $('abrir').href=url;$('url').textContent=url;
+    const p=r.lat.toFixed(6)+','+r.lon.toFixed(6);
+    const gpx='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="zona-de-paso" xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="'+r.lat.toFixed(6)+'" lon="'+r.lon.toFixed(6)+'"><name>Aviso '+p+'</name></wpt></gpx>';
+    if($('gpx').href)URL.revokeObjectURL($('gpx').href);
+    $('gpx').href=URL.createObjectURL(new Blob([gpx],{type:'application/gpx+xml'}));
+    $('gpx').download='aviso_'+r.lat.toFixed(5)+'_'+r.lon.toFixed(5)+'.gpx';
+    $('geo').href='geo:'+p;
   }
   $('c').addEventListener('input',()=>{lista=leer($('c').value);sel=0;pintar()});
   $('r').addEventListener('input',pintar);
